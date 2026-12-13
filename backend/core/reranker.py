@@ -7,7 +7,7 @@ DEFAULT_MODEL_NAME = "BAAI/bge-reranker-base"
 
 model_name = DEFAULT_MODEL_NAME
 
-# Loaded on first use, so use_model() can pick another model first.
+# Loaded on first use (or by load()), so use_model() can pick another model first.
 _reranker: CrossEncoder | None = None
 
 
@@ -26,6 +26,25 @@ def use_model(name_or_path: str) -> None:
     _reranker = None
 
 
+def load() -> CrossEncoder:
+    """
+    Load the chosen cross-encoder if it isn't loaded yet.
+
+    Returns:
+        The loaded model.
+    """
+
+    global _reranker
+
+    if _reranker is None:
+        _reranker = CrossEncoder(
+            model_name,
+            local_files_only=True,
+        )
+
+    return _reranker
+
+
 def rerank(
     query: str,
     documents: list[str],
@@ -41,22 +60,14 @@ def rerank(
         Relevance score for each document, in the same order.
     """
 
-    global _reranker
-
     if not documents:
         return []
-
-    if _reranker is None:
-        _reranker = CrossEncoder(
-            model_name,
-            local_files_only=True,
-        )
 
     pairs = [
         [query, document]
         for document in documents
     ]
 
-    scores = _reranker.predict(pairs)
+    scores = load().predict(pairs)
 
     return scores.tolist()

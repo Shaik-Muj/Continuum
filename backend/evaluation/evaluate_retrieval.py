@@ -47,9 +47,10 @@ DEFAULT_DATASET = Path(__file__).with_name("retrieval_dataset.json")
 
 RECALL_CUTOFFS = (1, 3, 5)
 
-# Pipeline matching services.embedding_service.find_similar_memories.
-# Other pipelines are compared against it, and its scores are the ones
-# the production similarity threshold applies to.
+# Pipeline matching services.embedding_service.find_similar_memories
+# without RERANKER_MODEL (bge_rerank matches it with one). Other pipelines
+# are compared against it, and its scores are the ones the production
+# similarity threshold applies to.
 PRODUCTION_PIPELINE = "bge_instr"
 
 PIPELINES = {
