@@ -37,7 +37,7 @@ Production (`services/embedding_service.py`): bge-small-en-v1.5 with the BGE que
 - `backend/evaluation/evaluate_retrieval.py` + `retrieval_dataset.json`: local harness. **The data is synthetic.** Once the owner uses Continuum daily, add real usage queries as eval cases.
 - `notebooks/`: the Kaggle notebooks. `mcp-server/`: MCP tools that call the API. `docs/retrieval-experiments.md`: every retrieval result so far.
 - Local only, listed in `.git/info/exclude`; never commit them: `backend/preview/`, `kaggle output/`.
-- Git: the work is on `feat/retriever-notebooks`, pushed but not merged into `master`.
+- Git: everything is on `master` (PR #1, `feat/retriever-notebooks`, merged 2026-12-13). Branch from `master` for new work.
 
 ## Quick fixes first
 1. **Secrets.** Delete the two `print` lines in `backend/alembic/env.py` (lines 15–16) that print `DATABASE_URL`, password included, on every Alembic run (ran). Git history was checked on 2026-12-09: the current `SECRET_KEY` and `.env` were never committed, but an old commit contains the local Postgres password, and the repo is public. Change that password and update `backend/.env`. Once it's changed, the old commit is harmless and history doesn't need rewriting.
