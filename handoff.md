@@ -1,6 +1,6 @@
 # Continuum handoff
 
-Last updated 2026-12-09. Each claim says how it was checked: **ran** (command run that day), **code** (read in the file) or **unverified**.
+Last updated 2026-12-13. Each claim says how it was checked: **ran** (command run that day), **code** (read in the file) or **unverified**.
 
 ## What it is
 A personal memory layer for AI assistants: store facts about the user, find the relevant ones for a new message, and pass them to a local LLM. Everything runs locally: FastAPI, Postgres, Chroma, Hugging Face models. Nobody uses it yet, including the owner.
@@ -13,7 +13,7 @@ From `backend/`, with the venv in `backend/.continuum` and `HF_HUB_OFFLINE=1` se
 
 ## What works (ran 2026-12-09)
 - `GET /` returns 200. With a valid token, `GET /memory`, `GET /search` and `POST /chat/` return 200. Chat answered "Where do I work?" correctly in 8.6 s with local Qwen2.5-1.5B.
-- Eval harness: the production pipeline `bge_instr` scores MRR 0.835 on 65 memories / 50 queries.
+- Eval harness: the production pipeline `bge_instr` scores MRR 0.835 on 65 memories / 50 queries. Re-run 2026-12-13 with the same result; with the v7 reranker added (`bge_rerank`), 0.922.
 - **Unverified** (not run because they write to the DB): `/register`, `/login`, `POST /memory`, `DELETE /memory/{id}`, `scripts/reindex_memories.py`.
 
 ## What's broken
@@ -22,15 +22,15 @@ The four items under "Quick fixes first", plus:
 - `backend/test_*.py` are print scripts with no asserts, tied to user 1's data. A `.pyc` file is tracked in `mcp-server/__pycache__/` (code).
 - `core/embedding.py` and `core/huggingface_llm.py` don't pass `local_files_only`, so without `HF_HUB_OFFLINE=1` they may try to download (code).
 
-## Retrieval: the roadblock
+## Retrieval
 Production (`services/embedding_service.py`): bge-small-en-v1.5 with the BGE query instruction, top 5, cutoff 0.4. It's weak on paraphrased queries: MRR 0.548 vs 0.916 on lexical ones (ran). Full results and sources: `docs/retrieval-experiments.md`.
-- On the local harness (short one-line memories), nothing has beaten plain BGE: BM25, RRF, bge-reranker-base and doc2query all scored lower.
-- On LongMemEval (long chat turns), our fine-tuned MiniLM reranker went from 0.725 to 0.816 MRR (unverified, Kaggle output).
-- The fine-tuned model has never been run on the local harness, and the app doesn't use it. That's step 1.
+- Our fine-tuned MiniLM reranker (Kaggle "Retriever-FineTuning" v7) beats it on the local harness: BGE's top 20 re-sorted by v7 scores MRR 0.922 vs 0.835, +11 / −4 queries; paraphrased queries 0.548 → 0.780 (ran 2026-12-13). Only 50 synthetic queries, so real usage is the real check.
+- v8 (shortcut fix, `docs/shortcut-learning.md`) ties v7 on the harness (0.920) and is lower on LongMemEval (0.805 vs 0.816, unverified, Kaggle output), so v7 is the one to ship.
+- Every other idea scored below plain BGE on the harness: BM25, RRF, bge-reranker-base, doc2query.
 
 ## Files that matter
 - `backend/services/embedding_service.py`: production retrieval. `services/chat_service.py`: retrieval + prompt + LLM behind `/chat/`.
-- `backend/core/reranker.py`: used only by the harness. The model name is hardcoded and the model loads at import.
+- `backend/core/reranker.py`: used only by the harness so far. Loads on first use; `use_model()` takes a model ID or a local folder (code).
 - `backend/evaluation/evaluate_retrieval.py` + `retrieval_dataset.json`: local harness. **The data is synthetic.** Once the owner uses Continuum daily, add real usage queries as eval cases.
 - `notebooks/`: the Kaggle notebooks. `mcp-server/`: MCP tools that call the API. `docs/retrieval-experiments.md`: every retrieval result so far.
 - Local only, listed in `.git/info/exclude`; never commit them: `backend/preview/`, `kaggle output/`.
@@ -43,6 +43,6 @@ Production (`services/embedding_service.py`): bge-small-en-v1.5 with the BGE que
 4. **`requirements.txt`.** There isn't one, so the venv can't be rebuilt (code). Generate it from `backend/.continuum`. Torch is `2.10.0+cu130` (ran `pip list`), so it needs the PyTorch CUDA wheel index, not PyPI.
 
 ## Next 3 steps (decided 2026-12-09)
-1. **Run the v7 reranker on the local harness. Time-boxed to one session, done by Sun 2026-12-13.** Get the `continuum-memory-reranker/` folder from the "Retriever-FineTuning" v7 output (not onto C:, it's full), add a `--reranker <path>` option to the harness, then run it. The original MiniLM isn't cached locally (its cache folder is empty), so ask before downloading it for the comparison. **If v7 doesn't beat 0.835 MRR by Sunday, freeze retrieval at `bge_instr`.**
-2. **If it beats 0.835,** add it as a stage after BGE in `find_similar_memories`. Otherwise retrieval stays frozen. v8 is parked either way.
+1. ~~Run the v7 reranker on the local harness, by Sun 2026-12-13.~~ **Done 2026-12-13:** 0.922 vs 0.835, so retrieval isn't frozen. The model folders live outside the repo (not on C:, it's full). The original MiniLM still hasn't been run on the harness; ask before downloading it.
+2. **Add v7 as a stage after BGE in `find_similar_memories`** (in progress): BGE's top 20, re-sorted by v7, top 5 returned. Model folder set in `.env`; unset = today's behaviour. Then calibrate the cutoff on the reranker's scores (quick fix 3).
 3. **Make it usable.** With the quick fixes done, use Continuum daily, add your real queries to the harness, then get one other person on it before the 2027-02-01 checkpoint.
