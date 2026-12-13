@@ -19,7 +19,7 @@ From `backend/`, with the venv in `backend/.continuum` and `HF_HUB_OFFLINE=1` se
 - **Unverified** (not run because they write to the DB): `/register`, `/login`, `POST /memory`, `DELETE /memory/{id}`, `scripts/reindex_memories.py`.
 
 ## What's broken
-The four items under "Quick fixes first", plus:
+The open items under "Quick fixes first", plus:
 - No endpoint calls `build_context` (`services/context_service.py`), so only `relevant_memories` gets filled. `services/prompt_service.py` is unused (code).
 - `backend/test_*.py` are print scripts with no asserts, tied to user 1's data. A `.pyc` file is tracked in `mcp-server/__pycache__/` (code).
 - `core/embedding.py` and `core/huggingface_llm.py` don't pass `local_files_only`, so without `HF_HUB_OFFLINE=1` they may try to download (code).
@@ -40,7 +40,7 @@ Production (`services/embedding_service.py`): bge-small-en-v1.5 with the BGE que
 - Git: everything is on `master` (PR #1, `feat/retriever-notebooks`, merged 2026-12-13). Branch from `master` for new work.
 
 ## Quick fixes first
-1. **Secrets.** Delete the two `print` lines in `backend/alembic/env.py` (lines 15–16) that print `DATABASE_URL`, password included, on every Alembic run (ran). Git history was checked on 2026-12-09: the current `SECRET_KEY` and `.env` were never committed, but an old commit contains the local Postgres password, and the repo is public. Change that password and update `backend/.env`. Once it's changed, the old commit is harmless and history doesn't need rewriting.
+1. ~~**Secrets.**~~ **Done 2026-12-13 (ran):** the `print` lines in `backend/alembic/env.py` that showed `DATABASE_URL` are gone, and the Postgres password was changed. The old password in a public commit is now rejected, so history doesn't need rewriting. `SECRET_KEY` and `.env` were never committed (checked 2026-12-09).
 2. **MCP client auth.** `mcp-server/continuum_client.py` sends no token, so every tool gets a 401 (ran). Log in once with `POST /login`, send `Authorization: Bearer <token>`, and drop the leftover `user_id: "demo-id"`.
 3. **Similarity cutoff.** At 0.4 it rejects 0 of the 5 no-answer queries (ran). Calibrate it on those 5, but expect overlap: their top scores go up to 0.536, while some answerable queries' best match scores only 0.436, and 5 queries is a thin sample. With the reranker on, calibrate on its scores instead: on the harness, v7's no-answer top scores are all ≤ −7.8 and the median right answer scores 8.4, but the low ends overlap (ran).
 4. **`requirements.txt`.** There isn't one, so the venv can't be rebuilt (code). Generate it from `backend/.continuum`. Torch is `2.10.0+cu130` (ran `pip list`), so it needs the PyTorch CUDA wheel index, not PyPI.

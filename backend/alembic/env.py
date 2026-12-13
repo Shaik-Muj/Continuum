@@ -12,8 +12,6 @@ config = context.config
 
 # Use DATABASE_URL from our centralized configuration
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
-print("Settings DATABASE_URL:", settings.DATABASE_URL)
-print("Alembic DATABASE_URL:", config.get_main_option("sqlalchemy.url"))
 
 # Configure Python logging
 if config.config_file_name is not None:
