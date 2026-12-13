@@ -14,6 +14,7 @@ hnsw:space=cosine (HNSW is approximate, but exact at this corpus size).
 Usage, from backend/:
     .continuum\\Scripts\\python.exe evaluation\\evaluate_retrieval.py
     .continuum\\Scripts\\python.exe evaluation\\evaluate_retrieval.py --per-query --output results.json
+    .continuum\\Scripts\\python.exe evaluation\\evaluate_retrieval.py --reranker D:\\path\\to\\fine-tuned-model
 """
 
 import os
@@ -35,7 +36,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from core.embedding import embedding_model
-from core.reranker import MODEL_NAME as RERANKER_MODEL_NAME, rerank
+from core import reranker
 from evaluation.metrics import first_relevant_rank, recall_at_k, reciprocal_rank
 from models import Memory, SearchResult
 from services.bm25_service import search_bm25, tokenize
@@ -55,6 +56,7 @@ PIPELINES = {
     "bm25": "BM25 over all memories",
     "bge": "BGE cosine without the query instruction",
     "bge_instr": "BGE cosine with the query instruction, as used in production",
+    "bge_rerank": "Instructed-BGE top results reordered by the cross-encoder (the planned production stage)",
     "rrf": "RRF over BGE and BM25 candidates",
     "rrf_instr": "RRF over instructed-BGE and BM25 candidates",
     "rrf_rerank": "RRF candidates reordered by the cross-encoder",
@@ -161,7 +163,7 @@ def retrieve(
         memories: Corpus memories.
         memory_vectors: Normalized BGE embeddings, one row per memory.
         candidates: Results taken from each retriever before fusion.
-        rerank_pool: Fused results passed to the reranker.
+        rerank_pool: Results passed to the reranker, from RRF or from instructed BGE.
 
     Returns:
         Ranking produced by each pipeline, best first.
@@ -193,18 +195,23 @@ def retrieve(
     rerank_scores = dict(
         zip(
             memory_ids,
-            rerank(
+            reranker.rerank(
                 query=query,
                 documents=[memory.content for memory in memories],
             ),
         )
     )
 
-    pool_ids = [result.memory_id for result in rrf[:rerank_pool]]
+    bge_pool_ids = [result.memory_id for result in bge_instr[:rerank_pool]]
+    rrf_pool_ids = [result.memory_id for result in rrf[:rerank_pool]]
 
+    bge_rerank = rank_by_score(
+        bge_pool_ids,
+        [rerank_scores[memory_id] for memory_id in bge_pool_ids],
+    )
     rrf_rerank = rank_by_score(
-        pool_ids,
-        [rerank_scores[memory_id] for memory_id in pool_ids],
+        rrf_pool_ids,
+        [rerank_scores[memory_id] for memory_id in rrf_pool_ids],
     )
     rerank_all = rank_by_score(
         memory_ids,
@@ -215,6 +222,7 @@ def retrieve(
         "bm25": bm25,
         "bge": bge,
         "bge_instr": bge_instr,
+        "bge_rerank": bge_rerank,
         "rrf": rrf,
         "rrf_instr": rrf_instr,
         "rrf_rerank": rrf_rerank,
@@ -258,7 +266,7 @@ def evaluate(
     Args:
         dataset: Loaded evaluation dataset.
         candidates: Results taken from each retriever before fusion.
-        rerank_pool: Fused results passed to the reranker.
+        rerank_pool: Results passed to the reranker, from RRF or from instructed BGE.
 
     Returns:
         Results for answerable queries and for no-answer queries.
@@ -445,7 +453,7 @@ def print_report(
         f"{len(by_type['paraphrase'])} paraphrase) | {len(no_answer)} no-answer"
     )
     print(
-        f"Models: {embedding_model.model_name}, {RERANKER_MODEL_NAME} | "
+        f"Models: {embedding_model.model_name}, {reranker.model_name} | "
         f"RRF k={DEFAULT_RRF_K}, candidates per retriever={args.candidates}, "
         f"rerank pool={args.rerank_pool}"
     )
@@ -539,8 +547,8 @@ def print_report(
     )
     print(
         "BGE scores are cosine similarities. Reranker scores are the "
-        "CrossEncoder's sigmoid outputs: monotonic in the logits, not "
-        "calibrated probabilities."
+        "CrossEncoder's outputs: sigmoid for bge-reranker-base, raw logits "
+        "for MiniLM-based models. Neither is a calibrated probability."
     )
 
     relevant_scores = [
@@ -611,7 +619,7 @@ def write_results(
         "dataset": dataset["name"],
         "config": {
             "embedding_model": embedding_model.model_name,
-            "reranker_model": RERANKER_MODEL_NAME,
+            "reranker_model": reranker.model_name,
             "rrf_k": DEFAULT_RRF_K,
             "candidates": args.candidates,
             "rerank_pool": args.rerank_pool,
@@ -657,7 +665,13 @@ def main() -> None:
         "--rerank-pool",
         type=int,
         default=20,
-        help="Top fused results passed to the reranker.",
+        help="Top results passed to the reranker (from RRF for rrf_rerank, from instructed BGE for bge_rerank).",
+    )
+    parser.add_argument(
+        "--reranker",
+        default=reranker.DEFAULT_MODEL_NAME,
+        help="Cross-encoder to use: a model ID in the local HF cache or a local model folder "
+        "(e.g. a fine-tuned model saved with CrossEncoder.save()).",
     )
     parser.add_argument(
         "--threshold",
@@ -677,6 +691,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    reranker.use_model(args.reranker)
     dataset = load_dataset(args.dataset)
 
     query_count = len(dataset["queries"]) + len(dataset["no_answer_queries"])
