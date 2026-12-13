@@ -9,3 +9,5 @@ __pycache__/
 *.py[cod]
 # Runtime data
 data/
+# Local Claude Code instructions
+/CLAUDE.md
