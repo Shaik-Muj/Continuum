@@ -71,7 +71,8 @@ def find_similar_memories(
     BGE candidates below the similarity threshold are discarded. If
     RERANKER_MODEL is set, the top RERANK_CANDIDATES are re-sorted by the
     cross-encoder and its scores are returned (source "reranker"; raw
-    logits for MiniLM models, not cosine similarities).
+    logits for MiniLM models, not cosine similarities). If RERANK_MIN_SCORE
+    is also set, results the reranker scores below it are dropped.
 
     Args:
         query: Search query.
@@ -129,6 +130,8 @@ def find_similar_memories(
         reverse=True,
     )
 
+    min_score = settings.RERANK_MIN_SCORE
+
     return [
         SearchResult(
             memory_id=memory_id,
@@ -136,6 +139,7 @@ def find_similar_memories(
             source="reranker",
         )
         for (memory_id, _, _), rerank_score in reranked[:top_k]
+        if min_score is None or rerank_score >= min_score
     ]
 
 

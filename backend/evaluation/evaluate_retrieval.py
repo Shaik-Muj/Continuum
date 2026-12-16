@@ -47,6 +47,13 @@ DEFAULT_DATASET = Path(__file__).with_name("retrieval_dataset.json")
 
 RECALL_CUTOFFS = (1, 3, 5)
 
+# Results find_similar_memories returns by default (its top_k).
+RETURNED_RESULTS = 5
+
+# Minimum reranker scores tried on bge_rerank by default. They suit
+# MiniLM-based models, which output raw logits (bge-reranker-base outputs 0-1).
+DEFAULT_RERANK_CUTOFFS = [-10.0, -9.0, -8.0, -6.0, -4.0, -2.0, 0.0]
+
 # Pipeline matching services.embedding_service.find_similar_memories
 # without RERANKER_MODEL (bge_rerank matches it with one). Other pipelines
 # are compared against it, and its scores are the ones the production
@@ -423,6 +430,61 @@ def describe_scores(scores: list[float]) -> str:
     return f"{statistics.median(scores):.3f} [{min(scores):.3f}, {max(scores):.3f}]"
 
 
+def print_cutoff_sweep(
+    answerable: list[dict],
+    no_answer: list[dict],
+    cutoffs: list[float],
+) -> None:
+    """
+    Show what a minimum reranker score would do to bge_rerank's results.
+
+    Args:
+        answerable: Results for answerable queries.
+        no_answer: Results for no-answer queries.
+        cutoffs: Minimum reranker scores to try.
+    """
+
+    def returned(result: dict, cutoff: float | None) -> list[SearchResult]:
+        top = result["rankings"]["bge_rerank"][:RETURNED_RESULTS]
+        return [r for r in top if cutoff is None or r.score >= cutoff]
+
+    rows = []
+
+    for cutoff in [None, *cutoffs]:
+        right_kept = sum(
+            any(r.memory_id in result["relevant"] for r in returned(result, cutoff))
+            for result in answerable
+        )
+        answerable_empty = sum(not returned(result, cutoff) for result in answerable)
+        silenced = sum(not returned(result, cutoff) for result in no_answer)
+
+        rows.append(
+            [
+                "none" if cutoff is None else f"{cutoff:g}",
+                f"{right_kept}/{len(answerable)}",
+                f"{answerable_empty}/{len(answerable)}",
+                f"{silenced}/{len(no_answer)}",
+            ]
+        )
+
+    print(f"\nReranker cutoff on bge_rerank's top {RETURNED_RESULTS}")
+    print(
+        format_table(
+            [
+                "min score",
+                "answerable: a right memory returned",
+                "answerable: nothing returned",
+                "no-answer: nothing returned",
+            ],
+            rows,
+        )
+    )
+    print(
+        "Results scoring below the cutoff are dropped. A good cutoff silences "
+        "no-answer queries without losing right memories."
+    )
+
+
 def print_report(
     dataset: dict,
     answerable: list[dict],
@@ -570,6 +632,9 @@ def print_report(
         f"{leaked}/{len(no_answer)} no-answer queries still return a memory."
     )
 
+    if args.rerank_cutoffs:
+        print_cutoff_sweep(answerable, no_answer, args.rerank_cutoffs)
+
     if args.per_query:
         print("\nRank of first relevant memory ('-' = not retrieved)")
         print(
@@ -679,6 +744,13 @@ def main() -> None:
         type=float,
         default=0.4,
         help="BGE similarity threshold to check (production default is 0.4).",
+    )
+    parser.add_argument(
+        "--rerank-cutoffs",
+        type=lambda value: [float(part) for part in value.split(",") if part],
+        default=DEFAULT_RERANK_CUTOFFS,
+        help="Comma-separated minimum reranker scores to try on bge_rerank, "
+        "e.g. --rerank-cutoffs=-6,-4,-2 (use '=' when the first value is negative).",
     )
     parser.add_argument(
         "--per-query",
