@@ -34,8 +34,24 @@ Same harness and data, with `--reranker <model folder>` pointing at the Kaggle "
 - v7 and v8 rank the first relevant memory identically on 49 of 50 queries. Paraphrased queries gain most: right first on 8 of 11, up from 4.
 - The 4 losses: "Where do I work?" is 34th in bge_instr, outside the 20 the reranker sees. Two drop from 1st to 2nd behind the office-days memory. "What fitness goal do I have?" drops from 1st to 3rd behind the career-goal memory.
 - 50 synthetic queries: +11 / −4 has a two-sided sign-test p ≈ 0.12. Real usage queries are the real check.
-- The fine-tuned models output raw logits (about −11 to +12), not 0–1. With v7, the 5 no-answer queries' top scores are all ≤ −7.8, while the median best relevant memory scores 8.4; the lowest relevant scores overlap, so a reranker cutoff still needs calibrating.
+- The fine-tuned models output raw logits (about −11 to +12), not 0–1. With the original 5 no-answer queries, v7's top scores were all ≤ −7.8; that was too few and too easy. See the cutoff section below.
 - The original MiniLM (before fine-tuning) hasn't been run here, so how much of the gain comes from fine-tuning rather than the base model is unmeasured.
+
+## Reranker cutoff (ran 2026-12-16)
+The harness gained 15 more no-answer queries (now 20), most of them near misses: a memory shares the topic without answering ("What was my IELTS score?" next to the IELTS requirement). `--rerank-cutoffs` prints what a minimum v7 score does to `bge_rerank`'s top 5:
+
+| min score | answerable: right memory returned | wrong memories per answerable query | wrong memories per no-answer query | no-answer: nothing returned |
+|---|---|---|---|---|
+| none | 49/50 | 3.78 | 5.00 | 0/20 |
+| **−10** | 48/50 | 2.84 | 2.80 | 2/20 |
+| −9 | 48/50 | 2.56 | 2.15 | 5/20 |
+| −8 | 47/50 | 2.40 | 1.60 | 8/20 |
+| −4 | 45/50 | | | 13/20 |
+| 0 | 41/50 | | | 16/20 |
+
+- Chosen: −10. Every cutoff from −10 up loses "What fitness goal do I have?" (−10.2). From −8.8 up it also loses "What should someone know before cooking a meal for me?" (the peanut allergy), so −10 keeps a margin below it.
+- No cutoff separates near-miss no-answer queries: "Which company does my cousin work for?" scores +7.9 and "What was my IELTS score?" +7.8, as high as real answers. Those need the LLM to say the fact isn't recorded.
+- The value is specific to v7's score scale; another reranker needs its own sweep. The 15 new queries were written by the same author as the memories.
 
 ## Dropped
 - doc2query: Qwen2.5-1.5B wrote 5 questions per memory, and search matched against the best of them. MRR 0.754 vs 0.823 for bge at the time, because the generated questions were off-target. Code deleted, never committed (unverified, Oct 2026 notes).
